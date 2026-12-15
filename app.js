@@ -118,34 +118,49 @@ async function signMeta(meta) {
 }
 
 // ---------- 4) requests from an AI assistant (e.g. Muse) waiting for Face ID ----------
-// The assistant can only put an encrypted, unsigned request in the mailbox. Nothing prints until it is approved here.
+// The assistant's server (./install.sh --muse) only holds encrypted, unsigned requests. Its secret address is in
+// the private mailbox (muse.txt). On approval this phone signs the request and puts it in the mailbox itself.
 async function loadPending() {
   const list = $("pendingList"); list.replaceChildren();
-  let tree;
-  try { tree = await gh("git/trees/main?recursive=1"); } catch { $("s-pending").hidden = true; return; }
-  const files = new Set(tree.tree.map((t) => t.path));
-  const jobs = [...new Set(tree.tree.filter((t) => /^queue\/[\w-]+\/meta\.json$/.test(t.path)).map((t) => t.path.split("/")[1]))]
-    .filter((j) => files.has(`queue/${j}/doc.age`) && !files.has(`queue/${j}/assert.json`))
-    .sort().reverse().slice(0, 10);
-  const weekAgo = Date.now() - 7 * 86400_000;
-  for (const job of jobs) {
-    const raw = Uint8Array.from(atob((await gh(`contents/queue/${job}/meta.json`)).content.replace(/\n/g, "")), (c) => c.charCodeAt(0));
-    let m; try { m = JSON.parse(new TextDecoder().decode(raw)); } catch { continue; }
-    if (!m.src || m.job !== job || !(m.created > weekAgo)) continue;
+  let base;
+  try { base = fileText(await gh("contents/muse.txt")).trim(); } catch { $("s-pending").hidden = true; return; }
+  if (!/^https:\/\/[\w.-]+\/p\/[\w-]+$/.test(base)) { $("s-pending").hidden = true; return; }
+  let items = [];
+  try { const r = await fetch(`${base}/list`); if (r.ok) items = await r.json(); } catch {}
+  const done = new Set(st.doneJobs || []);  // the server's list can lag a minute after approval
+  for (const { job, meta } of items.slice(0, 20)) {
+    let m; try { m = JSON.parse(meta); } catch { continue; }
+    if (done.has(job) || m.job !== job || !/^[\w-]+$/.test(job)) continue;
     const li = document.createElement("li");
     const t = document.createElement("b"); t.textContent = m.title || "(제목 없음)";
     const info = document.createElement("div"); info.className = "muted";
     info.textContent = `${m.src} · ${new Date(m.created).toLocaleString("ko-KR")} · ${Math.ceil(m.size / 1024)}KB`;
-    const btn = document.createElement("button"); btn.textContent = "Face ID 로 승인하고 인쇄";
-    btn.onclick = async () => {
-      btn.disabled = true;
-      try {
-        await putFile(`queue/${job}/assert.json`, await signMeta(raw), `approve ${job}`);
-        status("승인했습니다. 맥북이 1분 안에 인쇄합니다.", "good"); li.remove();
-        if (!list.children.length) $("s-pending").hidden = true;
-      } catch (e) { status(`승인하지 못했습니다: ${e.message}`, "bad"); btn.disabled = false; }
+    const finish = async (msg) => {
+      st.doneJobs = [...(st.doneJobs || []), job].slice(-50); save(st);
+      fetch(`${base}/job/${job}`, { method: "DELETE" }).catch(() => {});
+      li.remove(); if (!list.children.length) $("s-pending").hidden = true;
+      status(msg, "good");
     };
-    li.append(t, info, btn); list.append(li);
+    const ok = document.createElement("button"); ok.textContent = "Face ID 로 승인하고 인쇄";
+    ok.onclick = async () => {
+      ok.disabled = true;
+      try {
+        const r = await fetch(`${base}/doc/${job}`);
+        if (!r.ok) throw new Error("요청이 만료됐습니다.");
+        const doc = new Uint8Array(await r.arrayBuffer());
+        if (hex(await sha256(doc)) !== m.sha256) throw new Error("문서가 요청 정보와 다릅니다.");
+        const raw = enc.encode(meta);
+        const assert = await signMeta(raw);
+        status("보내는 중…");
+        await putFile(`queue/${job}/doc.age`, doc, `print ${job}`);
+        await putFile(`queue/${job}/meta.json`, raw, `print ${job}`);
+        await putFile(`queue/${job}/assert.json`, assert, `print ${job}`);
+        await finish("승인했습니다. 맥북이 1분 안에 인쇄합니다.");
+      } catch (e) { status(`승인하지 못했습니다: ${e.message}`, "bad"); ok.disabled = false; }
+    };
+    const no = document.createElement("button"); no.textContent = "거절"; no.className = "btn ghost";
+    no.onclick = () => finish("거절했습니다.");
+    li.append(t, info, ok, no); list.append(li);
   }
   $("s-pending").hidden = !list.children.length;
 }

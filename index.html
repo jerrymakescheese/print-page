@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://api.github.com https://*.workers.dev; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="인쇄">
@@ -39,6 +39,7 @@
   #pendingList { list-style: none; padding: 0; margin: 0; }
   #pendingList li { border-top: 1px solid var(--line); padding: 12px 0; }
   #pendingList li .muted { margin: 2px 0 10px; }
+  #pendingList li .ghost { margin: 8px 0 0; }
   footer { text-align: center; margin-top: 18px; }
   footer button { display: inline; width: auto; background: none; color: var(--muted); font-weight: 400; font-size: 13px; padding: 4px; text-decoration: underline; }
 </style>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://api.github.com https://*.workers.dev; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="인쇄">
@@ -36,10 +36,6 @@
   #status.bad { color: var(--bad); }
   #status.good { color: var(--accent); }
   code { font-size: 13px; background: #f0ece3; padding: 1px 5px; border-radius: 5px; }
-  #pendingList { list-style: none; padding: 0; margin: 0; }
-  #pendingList li { border-top: 1px solid var(--line); padding: 12px 0; }
-  #pendingList li .muted { margin: 2px 0 10px; }
-  #pendingList li .ghost { margin: 8px 0 0; }
   footer { text-align: center; margin-top: 18px; }
   footer button { display: inline; width: auto; background: none; color: var(--muted); font-weight: 400; font-size: 13px; padding: 4px; text-decoration: underline; }
 </style>
@@ -75,9 +71,10 @@
   </section>
 
   <section id="s-pending" hidden>
-    <h2>승인 대기 (AI 비서 요청)</h2>
-    <p class="muted">AI 비서가 보낸 인쇄 요청입니다. 내가 요청한 게 맞을 때만 승인하세요.</p>
-    <ul id="pendingList"></ul>
+    <h2>AI 비서 자동 인쇄</h2>
+    <p id="museState"></p>
+    <button id="museToggle"></button>
+    <p class="muted" style="margin-top:12px">켜 두면 AI 비서 연결 주소(API 키)를 아는 쪽은 승인 없이 인쇄할 수 있습니다. 시간당 인쇄 수는 맥북이 제한합니다.</p>
   </section>
 
   <section id="s-send" hidden>

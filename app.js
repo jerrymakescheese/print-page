@@ -35,8 +35,9 @@ async function gh(path, opts = {}) {
   if (!r.ok) throw new Error(`GitHub ${r.status}: ${(await r.text()).slice(0, 200)}`);
   return r.json();
 }
-const putFile = (path, bytes, message) =>
-  gh(`contents/${path}`, { method: "PUT", body: JSON.stringify({ message, content: b64(bytes) }) });
+const putFile = (path, bytes, message, sha) =>
+  gh(`contents/${path}`, { method: "PUT", body: JSON.stringify({ message, content: b64(bytes), ...(sha && { sha }) }) });
+const shaOf = (path) => gh(`contents/${path}`).then((f) => f.sha, () => undefined);
 
 // ---------- 0) setup from QR (#s=...) ----------
 function readSetupFromHash() {
@@ -117,52 +118,44 @@ async function signMeta(meta) {
   }));
 }
 
-// ---------- 4) requests from an AI assistant (e.g. Muse) waiting for Face ID ----------
-// The assistant's server (./install.sh --muse) only holds encrypted, unsigned requests. Its secret address is in
-// the private mailbox (muse.txt). On approval this phone signs the request and puts it in the mailbox itself.
-async function loadPending() {
-  const list = $("pendingList"); list.replaceChildren();
-  let base;
-  try { base = fileText(await gh("contents/muse.txt")).trim(); } catch { $("s-pending").hidden = true; return; }
-  if (!/^https:\/\/[\w.-]+\/p\/[\w-]+$/.test(base)) { $("s-pending").hidden = true; return; }
-  let items = [];
-  try { const r = await fetch(`${base}/list`); if (r.ok) items = await r.json(); } catch {}
-  const done = new Set(st.doneJobs || []);  // the server's list can lag a minute after approval
-  for (const { job, meta } of items.slice(0, 20)) {
-    let m; try { m = JSON.parse(meta); } catch { continue; }
-    if (done.has(job) || m.job !== job || !/^[\w-]+$/.test(job)) continue;
-    const li = document.createElement("li");
-    const t = document.createElement("b"); t.textContent = m.title || "(제목 없음)";
-    const info = document.createElement("div"); info.className = "muted";
-    info.textContent = `${m.src} · ${new Date(m.created).toLocaleString("ko-KR")} · ${Math.ceil(m.size / 1024)}KB`;
-    const finish = async (msg) => {
-      st.doneJobs = [...(st.doneJobs || []), job].slice(-50); save(st);
-      fetch(`${base}/job/${job}`, { method: "DELETE" }).catch(() => {});
-      li.remove(); if (!list.children.length) $("s-pending").hidden = true;
-      status(msg, "good");
-    };
-    const ok = document.createElement("button"); ok.textContent = "Face ID 로 승인하고 인쇄";
-    ok.onclick = async () => {
-      ok.disabled = true;
-      try {
-        const r = await fetch(`${base}/doc/${job}`);
-        if (!r.ok) throw new Error("요청이 만료됐습니다.");
-        const doc = new Uint8Array(await r.arrayBuffer());
-        if (hex(await sha256(doc)) !== m.sha256) throw new Error("문서가 요청 정보와 다릅니다.");
-        const raw = enc.encode(meta);
-        const assert = await signMeta(raw);
-        status("보내는 중…");
-        await putFile(`queue/${job}/doc.age`, doc, `print ${job}`);
-        await putFile(`queue/${job}/meta.json`, raw, `print ${job}`);
-        await putFile(`queue/${job}/assert.json`, assert, `print ${job}`);
-        await finish("승인했습니다. 맥북이 1분 안에 인쇄합니다.");
-      } catch (e) { status(`승인하지 못했습니다: ${e.message}`, "bad"); ok.disabled = false; }
-    };
-    const no = document.createElement("button"); no.textContent = "거절"; no.className = "btn ghost";
-    no.onclick = () => finish("거절했습니다.");
-    li.append(t, info, ok, no); list.append(li);
-  }
-  $("s-pending").hidden = !list.children.length;
+// ---------- 4) AI assistant auto-print (./install.sh --muse) ----------
+// muse.txt (private mailbox) holds the assistant server's secret address. Turning auto-print on signs
+// {sha256: hash of muse.txt} once with Face ID into muse-allow/. From then on the Mac pulls requests from
+// that server and prints them without asking. Turning it off deletes muse-allow/ (no Face ID needed).
+async function loadMuse() {
+  const box = $("s-pending");
+  let museRaw;
+  try { museRaw = Uint8Array.from(atob((await gh("contents/muse.txt")).content.replace(/\n/g, "")), (c) => c.charCodeAt(0)); }
+  catch { box.hidden = true; return; }
+  const want = hex(await sha256(museRaw));
+  let on = false;
+  try { on = JSON.parse(fileText(await gh("contents/muse-allow/meta.json"))).sha256 === want; } catch {}
+  $("museState").textContent = on ? "켜짐 — AI 비서가 보낸 문서를 맥북이 바로 인쇄합니다." : "꺼짐 — AI 비서 요청은 인쇄되지 않습니다.";
+  const btn = $("museToggle");
+  btn.textContent = on ? "자동 인쇄 끄기" : "Face ID 로 자동 인쇄 켜기";
+  btn.className = on ? "btn ghost" : "";
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      if (on) {
+        for (const f of ["assert.json", "meta.json"]) {
+          const sha = await shaOf(`muse-allow/${f}`);
+          if (sha) await gh(`contents/muse-allow/${f}`, { method: "DELETE", body: JSON.stringify({ message: "AI 자동 인쇄 끄기", sha }) });
+        }
+        status("껐습니다. 1분 안에 맥북이 멈춥니다.", "good");
+      } else {
+        const meta = enc.encode(JSON.stringify({ v: 1, job: "muse-allow", created: Date.now(), sha256: want, size: museRaw.length, src: "allow" }));
+        const assert = await signMeta(meta);
+        status("켜는 중…");
+        await putFile("muse-allow/assert.json", assert, "AI 자동 인쇄 켜기", await shaOf("muse-allow/assert.json"));
+        await putFile("muse-allow/meta.json", meta, "AI 자동 인쇄 켜기", await shaOf("muse-allow/meta.json"));
+        status("켰습니다. 1분 안에 맥북이 AI 비서 요청을 인쇄하기 시작합니다.", "good");
+      }
+      await loadMuse();
+    } catch (e) { status(`바꾸지 못했습니다: ${e.message}`, "bad"); }
+    finally { btn.disabled = false; }
+  };
+  box.hidden = false;
 }
 
 // ---------- 3) send ----------
@@ -210,7 +203,7 @@ async function send() {
 function render() {
   const step = !st.repo ? "setup" : !st.token || !st.recipient ? "token" : st.secret && !st.credId ? "device" : "send";
   for (const s of ["setup", "token", "device", "send"]) $(`s-${s}`).hidden = s !== step;
-  if (step === "send") loadPending(); else $("s-pending").hidden = true;
+  if (step === "send") loadMuse(); else $("s-pending").hidden = true;
   $("reset").hidden = !st.repo;
   if (step === "token") {
     const [owner, name] = st.repo.split("/");

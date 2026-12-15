@@ -36,6 +36,9 @@
   #status.bad { color: var(--bad); }
   #status.good { color: var(--accent); }
   code { font-size: 13px; background: #f0ece3; padding: 1px 5px; border-radius: 5px; }
+  #pendingList { list-style: none; padding: 0; margin: 0; }
+  #pendingList li { border-top: 1px solid var(--line); padding: 12px 0; }
+  #pendingList li .muted { margin: 2px 0 10px; }
   footer { text-align: center; margin-top: 18px; }
   footer button { display: inline; width: auto; background: none; color: var(--muted); font-weight: 400; font-size: 13px; padding: 4px; text-decoration: underline; }
 </style>
@@ -68,6 +71,12 @@
     <h2>2. 이 휴대폰 등록</h2>
     <p>Face ID 로 이 휴대폰 전용 패스키를 만듭니다. 맥북은 이 패스키로 서명한 요청만 인쇄합니다.</p>
     <button id="register">Face ID 로 등록</button>
+  </section>
+
+  <section id="s-pending" hidden>
+    <h2>승인 대기 (AI 비서 요청)</h2>
+    <p class="muted">AI 비서가 보낸 인쇄 요청입니다. 내가 요청한 게 맞을 때만 승인하세요.</p>
+    <ul id="pendingList"></ul>
   </section>
 
   <section id="s-send" hidden>

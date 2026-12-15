@@ -100,6 +100,56 @@ async function register() {
   } catch (e) { status(`등록하지 못했습니다: ${e.message}`, "bad"); }
 }
 
+// ---------- signing (used by send and by approving AI requests) ----------
+async function signMeta(meta) {
+  status("Face ID 로 서명해 주세요…");
+  const a = await navigator.credentials.get({ publicKey: {
+    challenge: await sha256(meta),  // the signature covers meta.json, and meta.json covers the document hash
+    rpId: location.hostname,
+    // If this browser forgot which passkey it registered, let the phone offer its saved passkey.
+    allowCredentials: st.credId ? [{ type: "public-key", id: fromB64url(st.credId) }] : [],
+    userVerification: "required", timeout: 60000,
+  }});
+  st.credId = b64url(a.rawId); save(st);
+  return enc.encode(JSON.stringify({
+    credId: b64url(a.rawId), authData: b64url(a.response.authenticatorData),
+    clientData: b64url(a.response.clientDataJSON), sig: b64url(a.response.signature),
+  }));
+}
+
+// ---------- 4) requests from an AI assistant (e.g. Muse) waiting for Face ID ----------
+// The assistant can only put an encrypted, unsigned request in the mailbox. Nothing prints until it is approved here.
+async function loadPending() {
+  const list = $("pendingList"); list.replaceChildren();
+  let tree;
+  try { tree = await gh("git/trees/main?recursive=1"); } catch { $("s-pending").hidden = true; return; }
+  const files = new Set(tree.tree.map((t) => t.path));
+  const jobs = [...new Set(tree.tree.filter((t) => /^queue\/[\w-]+\/meta\.json$/.test(t.path)).map((t) => t.path.split("/")[1]))]
+    .filter((j) => files.has(`queue/${j}/doc.age`) && !files.has(`queue/${j}/assert.json`))
+    .sort().reverse().slice(0, 10);
+  const weekAgo = Date.now() - 7 * 86400_000;
+  for (const job of jobs) {
+    const raw = Uint8Array.from(atob((await gh(`contents/queue/${job}/meta.json`)).content.replace(/\n/g, "")), (c) => c.charCodeAt(0));
+    let m; try { m = JSON.parse(new TextDecoder().decode(raw)); } catch { continue; }
+    if (!m.src || m.job !== job || !(m.created > weekAgo)) continue;
+    const li = document.createElement("li");
+    const t = document.createElement("b"); t.textContent = m.title || "(제목 없음)";
+    const info = document.createElement("div"); info.className = "muted";
+    info.textContent = `${m.src} · ${new Date(m.created).toLocaleString("ko-KR")} · ${Math.ceil(m.size / 1024)}KB`;
+    const btn = document.createElement("button"); btn.textContent = "Face ID 로 승인하고 인쇄";
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await putFile(`queue/${job}/assert.json`, await signMeta(raw), `approve ${job}`);
+        status("승인했습니다. 맥북이 1분 안에 인쇄합니다.", "good"); li.remove();
+        if (!list.children.length) $("s-pending").hidden = true;
+      } catch (e) { status(`승인하지 못했습니다: ${e.message}`, "bad"); btn.disabled = false; }
+    };
+    li.append(t, info, btn); list.append(li);
+  }
+  $("s-pending").hidden = !list.children.length;
+}
+
 // ---------- 3) send ----------
 async function toPrintable(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -127,19 +177,7 @@ async function send() {
     const job = `${Date.now().toString(36)}-${hex(crypto.getRandomValues(new Uint8Array(4)))}`;
     const meta = enc.encode(JSON.stringify({ v: 1, job, created: Date.now(), sha256: hex(await sha256(doc)), size: doc.length }));
 
-    status("Face ID 로 서명해 주세요…");
-    const a = await navigator.credentials.get({ publicKey: {
-      challenge: await sha256(meta),  // the signature covers meta.json, and meta.json covers the document hash
-      rpId: location.hostname,
-      // If this browser forgot which passkey it registered, let the phone offer its saved passkey.
-      allowCredentials: st.credId ? [{ type: "public-key", id: fromB64url(st.credId) }] : [],
-      userVerification: "required", timeout: 60000,
-    }});
-    st.credId = b64url(a.rawId); save(st);
-    const assert = enc.encode(JSON.stringify({
-      credId: b64url(a.rawId), authData: b64url(a.response.authenticatorData),
-      clientData: b64url(a.response.clientDataJSON), sig: b64url(a.response.signature),
-    }));
+    const assert = await signMeta(meta);
 
     status("보내는 중…");
     // assert.json goes last: the Mac skips a job until all three files are present
@@ -157,6 +195,7 @@ async function send() {
 function render() {
   const step = !st.repo ? "setup" : !st.token || !st.recipient ? "token" : st.secret && !st.credId ? "device" : "send";
   for (const s of ["setup", "token", "device", "send"]) $(`s-${s}`).hidden = s !== step;
+  if (step === "send") loadPending(); else $("s-pending").hidden = true;
   $("reset").hidden = !st.repo;
   if (step === "token") {
     const [owner, name] = st.repo.split("/");
